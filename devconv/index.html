@@ -963,6 +963,7 @@ const EN_LABELS = {
   "정규식 테스터": "Regex Tester",
   "JWT 인코딩/디코딩": "JWT Encode/Decode",
   "SQL 포맷팅": "SQL Formatter",
+  "SQL Diff → ALTER 변환": "SQL Diff to ALTER Query",
   "HTML/CSS/JS 압축": "HTML/CSS/JS Minifier",
   "이미지 Base64 변환": "Image Base64 Converter",
   "QR코드 생성": "QR Code Generator",
@@ -1338,6 +1339,9 @@ const tools = [
   ]},
   { id: "sqlFormat", category: "code", title: "SQL 포맷팅", tags: ["SQL"], fields: [
     area("input", "SQL", "select id,name from users where active=1 order by id desc")
+  ]},
+  { id: "sqlDiffAlter", category: "code", title: "SQL Diff → ALTER 변환", tags: ["MySQL", "ALTER TABLE"], fields: [
+    area("input", "SQL Diff", "@@ -1,5 +1,5 @@\n CREATE TABLE `users` (\n   `id` int NOT NULL,\n-  `name` varchar(100) DEFAULT NULL,\n-  `nickname` varchar(50) DEFAULT NULL,\n+  `name` varchar(255) NOT NULL DEFAULT '',\n+  `email` varchar(255) DEFAULT NULL,\n   PRIMARY KEY (`id`)")
   ]},
   { id: "minify", category: "code", title: "HTML/CSS/JS 압축", tags: ["Minify"], fields: [
     area("input", "코드", "function hello() {\n  console.log('hi');\n}"),
@@ -3005,6 +3009,9 @@ const handlers = {
   sqlFormat(card, v) {
     setOutput(card, formatSql(v.input));
   },
+  sqlDiffAlter(card, v) {
+    setOutput(card, sqlDiffToAlter(v.input));
+  },
   minify(card, v) {
     setOutput(card, minifyCode(v.input, v.kind));
   },
@@ -3629,6 +3636,88 @@ function formatSql(sql) {
   }
   out = out.replace(/,\s*/g, ",\n  ").trim();
   return out;
+}
+// Unified diff of MySQL CREATE TABLE dumps -> ALTER TABLE ... ADD / MODIFY / DROP COLUMN ("+" side is the new schema)
+function sqlDiffToAlter(diff) {
+  const tableRe = /^(?:CREATE TABLE(?: IF NOT EXISTS)?|DROP TABLE(?: IF EXISTS)?)\s+((?:`[^`]+`\.)?`[^`]+`)/i;
+  const columnRe = /^\s*(`(?:[^`]|``)+`)\s+(.+?),?\s*$/;
+  const oldColumns = new Map(), newColumns = new Map();
+  const removedTables = new Set(), addedTables = new Set();
+  let inHunk = false, hasHunk = false, oldTable = null, newTable = null, position = "";
+
+  for (const line of diff.split(/\r?\n/)) {
+    const hunk = line.match(/^@@ .*?@@\s*(.*)$/);
+    if (hunk) {
+      inHunk = hasHunk = true;
+      oldTable = newTable = hunk[1].match(tableRe)?.[1] || null;
+      position = "";
+      continue;
+    }
+    if (line.startsWith("diff ")) inHunk = false;
+    if (!inHunk || line.startsWith("--- ") || line.startsWith("+++ ")) continue;
+
+    const mark = line[0];
+    const text = line.slice(1);
+    const table = text.match(tableRe)?.[1];
+    const tableEnd = /^\)/.test(text);
+    if (mark !== "+") {
+      if (table) oldTable = table;
+      if (tableEnd) oldTable = null;
+    }
+    if (mark !== "-") {
+      if (table) { newTable = table; position = " FIRST"; }
+      if (tableEnd) newTable = null;
+    }
+    if (table && /^CREATE/i.test(text)) {
+      if (mark === "-") removedTables.add(table);
+      if (mark === "+") addedTables.add(table);
+    }
+
+    const column = text.match(columnRe);
+    if (!column) continue;
+    const [, name, definition] = column;
+    // MySQL column names are case-insensitive
+    if (mark === "-") {
+      oldColumns.set(`${oldTable}.${name.toLowerCase()}`, { table: oldTable, name, definition });
+    } else {
+      if (mark === "+") newColumns.set(`${newTable}.${name.toLowerCase()}`, { table: newTable, name, definition, position });
+      position = ` AFTER ${name}`;
+    }
+  }
+  if (!hasHunk) throw new Error(langText("diff 형식(@@ ... @@)을 찾을 수 없습니다.", "No diff hunk (@@ ... @@) found."));
+
+  const alters = new Map(), unknown = [];
+  const addClause = (col, clause) => {
+    if (!col.table) return unknown.push(`-- ${langText("테이블명 확인 불가", "Unknown table")}: ${clause}`);
+    if (!alters.has(col.table)) alters.set(col.table, []);
+    alters.get(col.table).push(`  ${clause}`);
+  };
+  // Columns of a whole added/removed table need CREATE/DROP TABLE, not ALTER
+  const createdTables = [...addedTables].filter(t => !removedTables.has(t));
+  const droppedTables = [...removedTables].filter(t => !addedTables.has(t));
+  let hasDrop = false;
+  for (const [key, col] of oldColumns) {
+    if (newColumns.has(key) || droppedTables.includes(col.table)) continue;
+    hasDrop = true;
+    addClause(col, `DROP COLUMN ${col.name}`);
+  }
+  for (const [key, col] of newColumns) {
+    if (createdTables.includes(col.table)) continue;
+    const before = oldColumns.get(key);
+    if (!before) addClause(col, `ADD COLUMN ${col.name} ${col.definition}${col.position}`);
+    else if (before.definition !== col.definition || before.name !== col.name) addClause(col, `MODIFY COLUMN ${col.name} ${col.definition}`);
+  }
+
+  const queries = [...alters].map(([table, lines]) => `ALTER TABLE ${table}\n${lines.join(",\n")};`);
+  if (hasDrop) queries.unshift(`-- ${langText("주의: DROP COLUMN은 데이터가 삭제됩니다. 컬럼명 변경이라면 RENAME COLUMN으로 바꾸세요.", "Warning: DROP COLUMN deletes data. If the column was renamed, use RENAME COLUMN instead.")}`);
+  const notes = [
+    ...createdTables.map(t => `-- ${langText("추가된 테이블 (제외)", "Added table (skipped)")}: ${t}`),
+    ...droppedTables.map(t => `-- ${langText("삭제된 테이블 (제외)", "Dropped table (skipped)")}: ${t}`),
+    ...unknown
+  ];
+  if (notes.length) queries.push(notes.join("\n"));
+  if (!queries.length) return `-- ${langText("변경된 컬럼이 없습니다.", "No column changes.")}`;
+  return queries.join("\n\n");
 }
 function minifyCode(code, kind) {
   if (kind === "html") return code.replace(/<!--[\s\S]*?-->/g, "").replace(/>\s+</g, "><").replace(/\s{2,}/g, " ").trim();
