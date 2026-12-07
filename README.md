@@ -17,8 +17,10 @@ _Dark Theme_
   - **ClickHouse**
   - **MS-SQL (SQL Server)**
   - **PostgreSQL**
-  - **SQLite**
+  - **Oracle**
+  - **SQLite** (including remote SQLite files over SSH)
 - **Grid-Based Editing:** Edit database records directly within a user-friendly grid interface.
+- **Connections Without a Database:** SSH terminal, SFTP and FTP/FTPS connections sit in the same connection list (see [SFTP / FTP File Transfer](#-sftp--ftp-file-transfer)).
 - **Advanced Query Editor:**
   - Syntax highlighting for SQL, JSON, and more.
   - Multiple query tabs for multitasking.
@@ -30,7 +32,48 @@ _Dark Theme_
   - Export data to CSV, SQL or JSON.
   - Blob to Hex conversion.
   - Visual Tree View for database schemas and Redis keys.
+  - Database Filter to limit which databases appear in the tree.
 
+
+### 📝 Editor & Documents
+- **Editor Mode (F11):** Turns DBGridy into a full-window text editor by hiding the connection list, result grid, log panel and toolbar.
+- **CSV / TSV / JSON Editing:** Open files as documents and edit them as text or as a spreadsheet-style grid (`F12` switches views); saves back to the original file with the delimiter, BOM and quoting preserved. Includes multi-cell copy/paste, Undo/Redo, row/column operations, bookmarks and duplicate-cell navigation.
+- **Tabs:** Rename and color tabs, file-backed tabs with `Ctrl+S` write-back, reopen closed tab (`Ctrl+Shift+T`), jump to tab with `Ctrl+1` ... `Ctrl+0`.
+- **Drag & Drop:** Drop one or many files on the headline or the result grid to open them in new tabs.
+- **Line Processor, UUID Visualizer, ANSI Color Viewer** and a **System Information** dialog.
+
+### 🌐 REST API Client
+A built-in HTTP workbench (**Ctrl+Shift+R**):
+- Collections, history and workspace import/export (JSON)
+- Multiple request tabs, restored on the next launch
+- Environments with `{{variable}}` substitution (`{{$guid}}`, `{{$timestamp}}`, ...)
+- Params / Headers / Body / Auth (Bearer, Basic, API Key); secrets are stored encrypted
+- Response viewer with Pretty / Raw / **Tree**, Headers and Cookies
+
+### 📁 SFTP / FTP File Transfer
+Connect to a file server **without an SSH terminal**. Choose **SFTP / FTP** in *New Connection* and pick the protocol with the **Protocol** option:
+
+- **SFTP** (password or private key), **FTP**, and **FTPS** (FTP over explicit TLS) in one dialog
+- Switching between SSH / SFTP / FTP in *Edit Connection* keeps host, user and password
+- **Test connection** performs a real login, so a wrong password is reported as a failure
+- Browse remote folders in the tree, upload / download / rename / delete / create folders, and drag & drop between the local browser and the remote tree
+- Works with servers that reject `MLSD` / `EPSV` (the listing automatically falls back to `LIST` / `PASV`)
+- Local browser keeps a **recent folders** list (the ▼ button next to the path)
+
+#### Compare Folder
+Right-click a remote folder and choose **Compare with Local Folder...** to compare it with a local folder:
+- Status per file: *Same*, *Size differs*, *Local newer*, *Remote newer*, *Local only*, *Remote only*
+- Optional modified-time comparison and **Hide identical**
+- Dark/Light theme aware colors
+
+#### Compare File Content
+Select a file in the folder comparison and click **View / Compare Content...** (or double-click):
+- **Side-by-side** view, local on the left and remote on the right, with changed / added / removed lines colored
+- Line numbers, a difference summary and **Show unchanged lines** toggle
+- **Alt+Up / Alt+Down** jump to the previous / next difference
+- Korean text is displayed correctly (BOM, UTF-8 and CP949 are detected automatically); line-ending-only differences are reported
+- Binary files are shown as a **hex** comparison (16 bytes per row)
+- Files that exist on only one side (*Local only* / *Remote only*) and identical files can be opened too
 
 ### 🛠 Utility Tools
 A comprehensive collection of developer tools has been added to the **"Convert Util"** menu to assist with data manipulation and inspection directly within the editor:
@@ -62,6 +105,7 @@ A comprehensive collection of developer tools has been added to the **"Convert U
     * **AES Encrypt/Decrypt**: Encrypt and decrypt text using AES.
     * **Hash**: Generate hash values.
 * **JSON**: **JsonPath Tester** to evaluate expressions against JSON data.
+* **More**: Variable Case (PascalCase / camelCase / snake_case), Excel Serial Date, IP CIDR <-> Range, JSON/CSV to MySQL `CREATE TABLE`, JWT Verify, HTML/XML formatting.
 
 
 ![Convert Util](convertutil-menu.png)
@@ -110,10 +154,14 @@ DBGridy includes a built-in SSH terminal with full xterm.js integration, allowin
   - Mouse support
   - Clipboard integration (Ctrl+Shift+C/V)
 - **WSL Support**: Connect to Windows Subsystem for Linux distributions
+- **SCP Transfer**: Upload / download from the terminal with progress dialogs
+- **Keep-Alive and Reconnect**: Per-tab keep-alive toggle, automatic disconnect detection and a Reconnect menu
 
 #### Keyboard Shortcuts
 - **Ctrl+W**: Close current terminal tab
 - **Ctrl+N**: Create new terminal tab
+
+> Need only file transfer? Use an SFTP / FTP connection instead - no terminal is opened.
 
 ---
 
