@@ -431,6 +431,36 @@ textarea {
   font-size: 12px;
   line-height: 1.5;
 }
+/* A textarea cannot color part of its text, so an identical layer behind it paints the highlight. */
+.jamo-wrap {
+  display: grid;
+  position: relative;
+}
+.jamo-wrap textarea {
+  position: relative;
+  background: transparent;
+  scrollbar-gutter: stable;
+}
+.jamo-back {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 11px;
+  background: #fff;
+  color: transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.jamo-back mark {
+  background: #fdba74;
+  color: transparent;
+}
 input, select {
   min-height: 38px;
   padding: 0 10px;
@@ -934,6 +964,9 @@ const EN_LABELS = {
   "CSV / JSON 변환": "CSV / JSON Converter",
   "Markdown / HTML 변환": "Markdown / HTML Converter",
   "줄바꿈 변환": "Line Ending Converter",
+  "Mac 한글 자소 분리 변환": "Mac Hangul Jamo Converter",
+  "자소 합치기 (NFD -> NFC)": "Compose Jamo (NFD -> NFC)",
+  "자소 분리 (NFC -> NFD)": "Decompose Jamo (NFC -> NFD)",
   "문자 수 / 바이트 수 / 줄 수": "Character / Byte / Line Count",
   "중복 줄 제거": "Remove Duplicate Lines",
   "줄 정렬": "Sort Lines",
@@ -1222,6 +1255,10 @@ const tools = [
   { id: "newline", category: "text", title: "줄바꿈 변환", tags: ["CRLF", "LF"], fields: [
     area("input", "입력", "a\nb\nc"),
     select("target", "출력", [["LF","lf"],["CRLF","crlf"],["CR","cr"]], "lf")
+  ]},
+  { id: "hangulJamo", category: "text", title: "Mac 한글 자소 분리 변환", tags: ["NFD", "NFC"], fields: [
+    { ...area("input", "입력", "한글 파일명.txt".normalize("NFD")), markJamo: true },
+    select("mode", "작업", [["자소 합치기 (NFD -> NFC)","nfc"],["자소 분리 (NFC -> NFD)","nfd"]], "nfc")
   ]},
   { id: "counts", category: "text", title: "문자 수 / 바이트 수 / 줄 수", tags: ["Count"], fields: [
     area("input", "입력", "hello\n한글")
@@ -1630,6 +1667,8 @@ function bindEvents() {
   document.getElementById("main").addEventListener("input", onMainInput);
   document.getElementById("main").addEventListener("change", onMainChange);
   document.getElementById("main").addEventListener("keydown", onMainKeydown);
+  // scroll does not bubble, so listen in the capture phase
+  document.getElementById("main").addEventListener("scroll", e => { if (e.target.matches(".jamo-wrap textarea")) syncJamoMarks(e.target); }, true);
   document.getElementById("toolSearch").addEventListener("input", filterTools);
   document.querySelectorAll(".lang-btn").forEach(button => {
     button.addEventListener("click", () => setLanguage(button.dataset.lang));
@@ -1677,7 +1716,8 @@ function fieldHtml(f) {
   const label = localText(f.label);
   const placeholder = localText(f.placeholder);
   if (f.type === "textarea") {
-    return `<div class="field${wide}"><label>${escapeHtml(label)}</label><textarea data-field="${f.name}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(placeholder || "")}</textarea></div>`;
+    const box = `<textarea data-field="${f.name}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(placeholder || "")}</textarea>`;
+    return `<div class="field${wide}"><label>${escapeHtml(label)}</label>${f.markJamo ? `<div class="jamo-wrap"><div class="jamo-back" aria-hidden="true"></div>${box}</div>` : box}</div>`;
   }
   if (f.type === "select") {
     return `<div class="field${wide}"><label>${escapeHtml(label)}</label><select data-field="${f.name}">${f.options.map(([optionLabel, value]) => `<option value="${escapeHtml(value)}"${value === f.value ? " selected" : ""}>${escapeHtml(localText(optionLabel))}</option>`).join("")}</select></div>`;
@@ -1913,6 +1953,22 @@ function escapeRegExp(value) {
 function formatResultMatchCount(count) {
   if (currentLang === "en") return `${count} ${count === 1 ? "match" : "matches"}`;
   return `${count}개 일치`;
+}
+
+// Display only: maps conjoining jamo (U+1100 block) to compatibility jamo, which never combine.
+function showJamo(text) {
+  const sets = [
+    [0x1100, "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"],
+    [0x1161, "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"],
+    [0x11A8, "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"]
+  ];
+  return text.replace(/[ᄀ-ᇿ]/g, ch => {
+    for (const [start, letters] of sets) {
+      const letter = letters[ch.charCodeAt(0) - start];
+      if (letter) return letter;
+    }
+    return ch;
+  });
 }
 
 function setPreview(card, html) {
@@ -2499,6 +2555,14 @@ function autoResizeTextarea(textarea, maxHeight) {
     textarea.style.height = `${nextHeight}px`;
     textarea.style.overflowY = "hidden";
   }
+  syncJamoMarks(textarea);
+}
+
+function syncJamoMarks(textarea) {
+  const back = textarea.previousElementSibling;
+  if (!back || !back.classList.contains("jamo-back")) return;
+  back.innerHTML = escapeHtml(textarea.value).replace(/[ᄀ-ᇿ]+/g, "<mark>$&</mark>") + "\n";
+  back.scrollTop = textarea.scrollTop;
 }
 
 function autoResizeVisibleTextareas() {
@@ -2766,6 +2830,15 @@ const handlers = {
     const normalized = v.input.replace(/\r\n|\r|\n/g, "\n");
     const sep = v.target === "crlf" ? "\r\n" : v.target === "cr" ? "\r" : "\n";
     setOutput(card, normalized.split("\n").join(sep));
+  },
+  hangulJamo(card, v) {
+    // Normalize Hangul runs only; whole-string NFC would also rewrite some Hanja and symbols.
+    const form = v.mode === "nfd" ? "NFD" : "NFC";
+    const result = v.input.replace(/[ᄀ-ᇿꥠ-꥿가-퟿]+/g, run => run.normalize(form));
+    setOutput(card, result);
+    // Browsers draw both forms identically, so the preview shows decomposed jamo as standalone letters.
+    const line = (label, text) => `<div style="white-space:pre-wrap">${label} (${langText("길이", "length")} ${text.length}): ${escapeHtml(showJamo(text))}</div>`;
+    setPreview(card, line(langText("변환 전", "Before"), v.input) + line(langText("변환 후", "After"), result));
   },
   counts(card, v) {
     const bytes = enc.encode(v.input).length;
